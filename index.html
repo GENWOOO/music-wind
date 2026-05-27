@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>音乐像风一样吹进我的耳朵</title>
+  <title>写给阿嬷的情书</title>
   <style>
     :root {
       color-scheme: dark;
@@ -18,6 +18,7 @@
 
     * {
       box-sizing: border-box;
+      cursor: none !important;
     }
 
     html,
@@ -34,7 +35,6 @@
       display: block;
       width: 100vw;
       height: 100vh;
-      cursor: pointer;
     }
 
     .caption {
@@ -50,10 +50,12 @@
 
     .caption h1 {
       margin: 0;
-      font-size: clamp(22px, 3.1vw, 44px);
-      font-weight: 420;
-      line-height: 1.12;
+      font-family: "Songti SC", "SimSun", "Noto Serif SC", Georgia, serif;
+      font-size: clamp(24px, 3vw, 42px);
+      font-weight: 400;
+      line-height: 1.1;
       letter-spacing: 0;
+      white-space: nowrap;
     }
 
     .caption p {
@@ -96,7 +98,6 @@
       background: rgba(16, 17, 22, 0.32);
       backdrop-filter: blur(12px);
       font-size: 12px;
-      cursor: pointer;
       user-select: none;
     }
 
@@ -132,10 +133,10 @@
   </style>
 </head>
 <body>
-  <main aria-label="互动作品：音乐像风一样吹进我的耳朵">
+  <main aria-label="互动作品：写给阿嬷的情书">
     <section class="caption">
-      <h1>音乐像风<br>轻轻吹进耳朵</h1>
-      <p>让唱针落在黑胶上，风会带着旋律慢慢醒来。</p>
+      <h1>写给阿嬷的情书</h1>
+      <p>唱针落下，风把没寄出的字，一句一句吹到信纸上。</p>
     </section>
     <canvas id="stage"></canvas>
     <div class="music-controls">
@@ -144,7 +145,7 @@
         <input id="musicFile" type="file" accept="audio/*">
       </label>
     </div>
-    <div class="hint">把唱针放上黑胶，感受风像音乐一样流动</div>
+    <div class="hint">把唱针轻轻放上黑胶，让风开始读信</div>
   </main>
 
   <script>
@@ -153,22 +154,29 @@
     const musicPicker = document.querySelector(".music-picker");
     const hint = document.querySelector(".hint");
     const ctx = canvas.getContext("2d");
-    const pointer = { x: 0, y: 0, active: false, power: 0 };
+    const pointer = { x: 0, y: 0, lastX: 0, lastY: 0, active: false, power: 0, visible: false, movedAt: 0 };
     const scene = {
       started: false,
       lightOn: true,
       speed: 0,
       beat: 0,
       beatCooldown: 0,
+      ambientNoteTimer: 0,
       draggingNeedle: false,
       needleX: 0,
       needleY: 0,
       needleOnRecord: false,
       curtainWave: 0,
       curtainPush: 0,
-      cordPull: 0
+      cordPull: 0,
+      letterIndex: -1,
+      letterStartedAt: 0,
+      letterHold: 600,
+      letterTransitioning: false,
+      linePulse: 0
     };
     const particles = [];
+    const cursorParticles = [];
     const notes = [];
     const audio = {
       context: null,
@@ -198,6 +206,16 @@
     let tonearmBaseY = 0;
 
     const noteGlyphs = ["♪", "♫", "♩", "♬"];
+    const letterLines = [
+      "“暹罗没有春天，你就是我的春天。”",
+      "“江海万里，心中念你，便不觉遥远。”",
+      "“纸短情长，伏惟珍重。”",
+      "“平安当大赚。”",
+      "“做人得有情义，无情无义的人不能交往。”",
+      "“若有下辈子，愿我们不再分开，免我苦苦等一世。”",
+      "“行船入夜，恰江上升明月，圆如玉坠，仿若身在故乡，似与你并肩共赏。”",
+      "“吃橄榄，先苦后甘。”"
+    ];
 
     function createNoiseBuffer(context) {
       const length = context.sampleRate * 2;
@@ -451,51 +469,136 @@
 
     function playPullCordSound(turningOn) {
       initAudio();
-      if (!audio.context) return;
+      if (!audio.context) {
+        if (audio.clickUrl) {
+          const click = document.createElement("audio");
+          click.src = audio.clickUrl;
+          click.volume = 0.35;
+          click.setAttribute("aria-hidden", "true");
+          document.body.appendChild(click);
+          click.addEventListener("ended", () => click.remove(), { once: true });
+          click.play().catch(() => {});
+        }
+        return;
+      }
       const context = audio.context;
       if (context.state === "suspended") context.resume();
       const now = context.currentTime;
 
-      const cordGain = context.createGain();
-      const cordOsc = context.createOscillator();
-      const switchGain = context.createGain();
-      const switchOsc = context.createOscillator();
-      const shadeGain = context.createGain();
-      const shadeOsc = context.createOscillator();
+      const output = context.createGain();
+      output.gain.value = 0.82;
+      if (context.createStereoPanner) {
+        const pan = context.createStereoPanner();
+        pan.pan.value = 0.45;
+        output.connect(pan);
+        pan.connect(audio.master);
+      } else {
+        output.connect(audio.master);
+      }
 
-      cordOsc.type = "triangle";
-      cordOsc.frequency.setValueAtTime(180, now);
-      cordOsc.frequency.exponentialRampToValueAtTime(96, now + 0.16);
-      cordGain.gain.setValueAtTime(0.0001, now);
-      cordGain.gain.exponentialRampToValueAtTime(0.075, now + 0.02);
-      cordGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
-      cordOsc.connect(cordGain);
-      cordGain.connect(audio.master);
+      function noiseBurst(start, duration, level, low, high, q = 0.85) {
+        const buffer = context.createBuffer(1, Math.max(1, Math.floor(context.sampleRate * duration)), context.sampleRate);
+        const data = buffer.getChannelData(0);
+        let last = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const t = i / data.length;
+          const grit = Math.random() * 2 - 1;
+          const bead = Math.random() > 0.93 ? (Math.random() * 2 - 1) * 0.9 : 0;
+          last = last * 0.62 + (grit + bead) * 0.38;
+          data[i] = last * Math.pow(1 - t, 2.1);
+        }
 
-      switchOsc.type = "square";
-      switchOsc.frequency.setValueAtTime(turningOn ? 720 : 520, now + 0.055);
-      switchOsc.frequency.exponentialRampToValueAtTime(turningOn ? 420 : 260, now + 0.095);
-      switchGain.gain.setValueAtTime(0.0001, now + 0.048);
-      switchGain.gain.exponentialRampToValueAtTime(0.18, now + 0.058);
-      switchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-      switchOsc.connect(switchGain);
-      switchGain.connect(audio.master);
+        const source = context.createBufferSource();
+        const highpass = context.createBiquadFilter();
+        const bandpass = context.createBiquadFilter();
+        const gain = context.createGain();
 
-      shadeOsc.type = "sine";
-      shadeOsc.frequency.setValueAtTime(turningOn ? 260 : 190, now + 0.09);
-      shadeOsc.frequency.exponentialRampToValueAtTime(turningOn ? 340 : 120, now + 0.32);
-      shadeGain.gain.setValueAtTime(0.0001, now + 0.09);
-      shadeGain.gain.exponentialRampToValueAtTime(turningOn ? 0.045 : 0.032, now + 0.14);
-      shadeGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
-      shadeOsc.connect(shadeGain);
-      shadeGain.connect(audio.master);
+        source.buffer = buffer;
+        highpass.type = "highpass";
+        highpass.frequency.value = low;
+        bandpass.type = "bandpass";
+        bandpass.frequency.setValueAtTime(high, start);
+        bandpass.frequency.exponentialRampToValueAtTime(Math.max(120, high * 0.62), start + duration);
+        bandpass.Q.value = q;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(level, start + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
-      cordOsc.start(now);
-      cordOsc.stop(now + 0.22);
-      switchOsc.start(now + 0.048);
-      switchOsc.stop(now + 0.13);
-      shadeOsc.start(now + 0.09);
-      shadeOsc.stop(now + 0.38);
+        source.connect(highpass);
+        highpass.connect(bandpass);
+        bandpass.connect(gain);
+        gain.connect(output);
+        source.start(start);
+        source.stop(start + duration + 0.01);
+      }
+
+      function clickBody(start, duration, level, from, to, type = "triangle") {
+        const osc = context.createOscillator();
+        const gain = context.createGain();
+        const filter = context.createBiquadFilter();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(from, start);
+        osc.frequency.exponentialRampToValueAtTime(to, start + duration);
+        filter.type = "lowpass";
+        filter.frequency.value = 1600;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(level, start + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(output);
+        osc.start(start);
+        osc.stop(start + duration + 0.015);
+      }
+
+      const pullTime = now + 0.015;
+      const catchTime = now + 0.075;
+      const snapTime = now + 0.112;
+
+      noiseBurst(pullTime, 0.16, 0.052, 880, 3300, 0.65);
+      noiseBurst(catchTime, 0.038, 0.16, 520, 2500, 1.2);
+      clickBody(catchTime + 0.002, 0.052, 0.075, 340, 118, "triangle");
+
+      noiseBurst(snapTime, 0.055, turningOn ? 0.24 : 0.22, 420, turningOn ? 1900 : 1500, 1.45);
+      clickBody(snapTime + 0.004, 0.07, turningOn ? 0.105 : 0.095, turningOn ? 210 : 180, turningOn ? 74 : 58, "triangle");
+
+      noiseBurst(now + 0.17, 0.05, 0.035, 1200, 4200, 0.8);
+
+      if (turningOn) {
+        const filament = context.createOscillator();
+        const filamentGain = context.createGain();
+        const filamentFilter = context.createBiquadFilter();
+
+        filament.type = "sine";
+        filament.frequency.setValueAtTime(108, now + 0.12);
+        filament.frequency.exponentialRampToValueAtTime(126, now + 0.48);
+        filamentFilter.type = "lowpass";
+        filamentFilter.frequency.value = 280;
+        filamentGain.gain.setValueAtTime(0.0001, now + 0.12);
+        filamentGain.gain.exponentialRampToValueAtTime(0.026, now + 0.2);
+        filamentGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+        filament.connect(filamentFilter);
+        filamentFilter.connect(filamentGain);
+        filamentGain.connect(output);
+        filament.start(now + 0.12);
+        filament.stop(now + 0.56);
+      } else {
+        const powerDown = context.createOscillator();
+        const powerGain = context.createGain();
+
+        powerDown.type = "sine";
+        powerDown.frequency.setValueAtTime(130, now + 0.13);
+        powerDown.frequency.exponentialRampToValueAtTime(46, now + 0.3);
+        powerGain.gain.setValueAtTime(0.0001, now + 0.12);
+        powerGain.gain.exponentialRampToValueAtTime(0.035, now + 0.15);
+        powerGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+        powerDown.connect(powerGain);
+        powerGain.connect(output);
+        powerDown.start(now + 0.12);
+        powerDown.stop(now + 0.34);
+      }
     }
 
     function updateAudio() {
@@ -550,7 +653,8 @@
         audio.analyser.connect(audio.master);
       }
       musicPicker.childNodes[0].textContent = "选择自己的音乐";
-      hint.textContent = "把唱针放在黑胶上，感受风如音乐";
+      resetLetterSequence();
+      hint.textContent = "把唱针轻轻放上黑胶，让风开始读信";
     }
 
     function playBackgroundMusic() {
@@ -562,10 +666,8 @@
       return audio.musicElement.play()
         .then(() => {
           scene.started = true;
-          notes.forEach((n) => {
-            if (n.falling && n.y < height * 0.78) n.falling = false;
-          });
-          hint.textContent = "唱针贴住黑胶，音符被风慢慢吹起";
+          if (scene.letterIndex < 0) beginNextLetterLine();
+          hint.textContent = "音符落在横线上，慢慢写成给阿嬷的字";
           return true;
         })
         .catch((error) => {
@@ -580,12 +682,10 @@
       if (audio.musicElement && !audio.musicElement.paused) audio.musicElement.pause();
       scene.started = false;
       scene.beat = 0;
-      notes.forEach((n) => {
-        n.falling = true;
-        n.vy = Math.max(n.vy, 0.7 + Math.random() * 1.2);
-        n.vx *= 0.42;
-      });
-      hint.textContent = audio.musicElement ? "唱针离开黑胶，音符失去浮力落向地面" : "先让一首音乐进入唱片机";
+      disperseCurrentNotes();
+      scene.letterTransitioning = true;
+      scene.letterStartedAt = time - scene.letterHold;
+      hint.textContent = audio.musicElement ? "音乐停下，没写完的字随风散开" : "先让一首音乐进入唱片机";
     }
 
     function isNeedleOnRecord() {
@@ -666,21 +766,209 @@
       }
     }
 
-    function addNote() {
+    function addCursorParticles(count = 4, force = 1) {
+      if (!pointer.visible) return;
+      for (let i = 0; i < count; i += 1) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (0.16 + Math.random() * 0.95) * force;
+        cursorParticles.push({
+          x: pointer.x + (Math.random() - 0.5) * 5,
+          y: pointer.y + (Math.random() - 0.5) * 5,
+          vx: Math.cos(angle) * speed + 0.08,
+          vy: Math.sin(angle) * speed - 0.05,
+          size: 0.55 + Math.random() * 1.7,
+          life: 0,
+          max: 24 + Math.random() * 22,
+          hue: Math.random(),
+          wave: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    function getLetterBox() {
+      const w = Math.min(width * (width < 720 ? 0.78 : 0.43), 560);
+      const h = Math.min(height * (width < 720 ? 0.27 : 0.34), 290);
+      const x = width < 720 ? width * 0.14 : width * 0.49;
+      const y = height * (width < 720 ? 0.18 : 0.18);
+      return { x, y, w, h };
+    }
+
+    function getLetterFontSize(text) {
+      const box = getLetterBox();
+      const base = width < 720 ? 17 : 22;
+      const lengthAdjust = Math.max(0, text.length - 18) * (width < 720 ? 0.19 : 0.16);
+      return Math.max(width < 720 ? 12 : 14, base - lengthAdjust);
+    }
+
+    function getLetterTargets(text) {
+      const chars = Array.from(text);
+      const box = getLetterBox();
+      const size = getLetterFontSize(text);
+      const maxCharsPerLine = width < 720 ? 18 : 26;
+      const lines = wrapLetterLine(chars, maxCharsPerLine);
+
+      ctx.save();
+      ctx.font = `${size}px "Songti SC", "SimSun", "Noto Serif SC", Georgia, serif`;
+      ctx.restore();
+
+      const lineGap = Math.min(size * 1.9, box.h * 0.17);
+      const firstY = box.y + box.h * 0.48 - ((lines.length - 1) * lineGap) / 2;
+      return lines.flatMap((lineChars, lineIndex) => {
+        const tracking = Math.min(size * 0.96, (box.w * 0.9) / Math.max(1, lineChars.length - 1));
+        const totalWidth = tracking * Math.max(0, lineChars.length - 1);
+        const startX = box.x + box.w * 0.5 - totalWidth * 0.5;
+        return lineChars.map((char, index) => ({
+          char,
+          x: startX + index * tracking,
+          y: firstY + lineIndex * lineGap,
+          size
+        }));
+      });
+    }
+
+    function wrapLetterLine(chars, maxCharsPerLine) {
+      const lines = [];
+      let line = [];
+      const closingMarks = new Set(Array.from("，。！？、；：”’）》】」』"));
+      const openingMarks = new Set(Array.from("“‘《（【「『"));
+
+      function pushLine() {
+        if (!line.length) return;
+        while (line.length === 1 && closingMarks.has(line[0]) && lines.length) {
+          lines[lines.length - 1].push(line.shift());
+        }
+        if (line.length) lines.push(line);
+        line = [];
+      }
+
+      chars.forEach((char) => {
+        line.push(char);
+        const isNaturalPause = closingMarks.has(char);
+        const nextWouldBeTooLong = line.length >= maxCharsPerLine;
+        if (isNaturalPause && line.length >= Math.floor(maxCharsPerLine * 0.52)) {
+          pushLine();
+        } else if (nextWouldBeTooLong) {
+          pushLine();
+        }
+      });
+      pushLine();
+
+      for (let i = 1; i < lines.length; i += 1) {
+        while (lines[i].length === 1 && closingMarks.has(lines[i][0]) && lines[i - 1]) {
+          lines[i - 1].push(lines[i].shift());
+        }
+        while (lines[i][0] && closingMarks.has(lines[i][0]) && lines[i - 1] && lines[i - 1].length < maxCharsPerLine + 2) {
+          lines[i - 1].push(lines[i].shift());
+        }
+        if (lines[i - 1] && openingMarks.has(lines[i - 1][lines[i - 1].length - 1])) {
+          lines[i].unshift(lines[i - 1].pop());
+        }
+      }
+
+      return lines.filter((item) => item.length);
+    }
+
+    function resetLetterSequence() {
+      scene.letterIndex = -1;
+      scene.letterStartedAt = time;
+      scene.letterTransitioning = false;
+      scene.linePulse = 0;
+      notes.length = 0;
+    }
+
+    function disperseCurrentNotes() {
+      notes.forEach((n) => {
+        if (n.ambient || (!n.target && !n.dispersingChar && !n.locked)) return;
+        if (n.target) n.dispersingChar = { ...n.target };
+        else if (!n.dispersingChar) n.dispersingChar = null;
+        n.dispersing = true;
+        n.falling = false;
+        n.locked = false;
+        n.target = null;
+        n.travelAlpha = Math.max(n.travelAlpha || 0, n.charAlpha || 0, 0.35);
+        n.charAlpha = n.dispersingChar ? Math.max(n.charAlpha || 0, 0.45) : 0;
+        n.vx = 0.28 + Math.random() * 0.78 + pointer.power * 0.34;
+        n.vy = -0.34 + Math.random() * 0.62;
+        n.drift = 0.008 + Math.random() * 0.018;
+        n.size *= 0.82 + Math.random() * 0.18;
+        n.max = Math.max(n.max, n.life + 340 + Math.random() * 170);
+      });
+    }
+
+    function releaseCurrentLetter() {
+      scene.letterTransitioning = true;
+      disperseCurrentNotes();
+    }
+
+    function beginNextLetterLine() {
+      if (!scene.started) return;
+      scene.letterIndex = (scene.letterIndex + 1) % letterLines.length;
+      scene.letterStartedAt = time;
+      scene.letterTransitioning = false;
+      scene.linePulse = 1;
+      const line = letterLines[scene.letterIndex];
+      const targets = getLetterTargets(line);
+      targets.forEach((target, index) => {
+        const delay = index * 5 + Math.random() * 28;
+        addNote(target, delay);
+      });
+    }
+
+    function addNote(target = null, delay = 0) {
       const angle = -0.55 + Math.random() * 1.1;
       const speed = 0.18 + Math.random() * 0.62;
+      const startSpread = target ? fanR * 0.55 : fanR * 0.8;
+      const startX = target
+        ? fanX + fanR * (0.08 + Math.random() * 1.1)
+        : fanX + fanR * 0.35;
+      const startY = target
+        ? fanY - fanR * (0.72 + Math.random() * 0.75)
+        : fanY + (Math.random() - 0.5) * startSpread;
       notes.push({
-        x: fanX + fanR * 0.35,
-        y: fanY + (Math.random() - 0.5) * fanR * 0.8,
-        vx: Math.cos(angle) * speed + 0.16,
-        vy: Math.sin(angle) * speed,
+        x: startX,
+        y: startY,
+        vx: Math.cos(angle) * speed + (target ? 0.08 + Math.random() * 0.24 : 0.16),
+        vy: Math.sin(angle) * speed + (target ? (Math.random() - 0.5) * 0.34 : 0),
+        startX,
+        startY,
+        target,
+        delay,
+        locked: false,
+        charAlpha: 0,
+        travelAlpha: target ? 0 : 1,
+        dispersing: false,
         wave: Math.random() * Math.PI * 2,
         drift: 0.002 + Math.random() * 0.006,
-        size: 10 + Math.pow(Math.random(), 1.7) * 22,
+        size: target ? target.size * (0.54 + Math.random() * 0.2) : 10 + Math.pow(Math.random(), 1.7) * 22,
         glyph: noteGlyphs[Math.floor(Math.random() * noteGlyphs.length)],
         falling: false,
         life: 0,
-        max: 3300 + Math.random() * 900
+        max: target ? 980 + Math.random() * 260 : 3300 + Math.random() * 900
+      });
+    }
+
+    function addAmbientNote() {
+      const angle = -0.75 + Math.random() * 1.2;
+      const speed = 0.08 + Math.random() * 0.28;
+      notes.push({
+        x: fanX + fanR * (0.35 + Math.random() * 0.72),
+        y: fanY - fanR * 0.2 + (Math.random() - 0.5) * fanR * 1.15,
+        vx: Math.cos(angle) * speed + 0.08 + pointer.power * 0.12,
+        vy: Math.sin(angle) * speed - 0.05,
+        target: null,
+        delay: 0,
+        locked: false,
+        charAlpha: 0,
+        travelAlpha: 0.56 + Math.random() * 0.24,
+        dispersing: false,
+        ambient: true,
+        wave: Math.random() * Math.PI * 2,
+        drift: 0.004 + Math.random() * 0.012,
+        size: 8 + Math.random() * 9,
+        glyph: noteGlyphs[Math.floor(Math.random() * noteGlyphs.length)],
+        falling: false,
+        life: 0,
+        max: 560 + Math.random() * 360
       });
     }
 
@@ -706,6 +994,40 @@
         ctx.bezierCurveTo(width * 0.38, y + 14, width * 0.58, y - 14, width * 0.9, y + 8);
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    function drawLetterPaper() {
+      const box = getLetterBox();
+      const currentLine = scene.letterIndex >= 0 ? letterLines[scene.letterIndex] : "";
+      const glow = scene.lightOn ? 1 : 0.42;
+
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = 0.9;
+      for (let i = 0; i < 5; i += 1) {
+        const y = box.y + box.h * (0.25 + i * 0.14);
+        const pulse = Math.max(0, scene.linePulse - i * 0.14);
+        ctx.beginPath();
+        ctx.moveTo(box.x + box.w * 0.08, y);
+        ctx.bezierCurveTo(
+          box.x + box.w * 0.3,
+          y + Math.sin(time * 0.016 + i) * 1.8,
+          box.x + box.w * 0.68,
+          y - Math.sin(time * 0.014 + i) * 1.6,
+          box.x + box.w * 0.92,
+          y
+        );
+        ctx.strokeStyle = `rgba(234,216,163,${(0.1 + pulse * 0.25) * glow})`;
+        ctx.lineWidth = i === 2 ? 1.45 : 0.85;
+        ctx.stroke();
+      }
+
+      ctx.font = `${Math.max(10, getLetterFontSize(currentLine) * 0.5)}px "Songti SC", "SimSun", "Noto Serif SC", Georgia, serif`;
+      ctx.fillStyle = `rgba(247,243,238,${0.28 * glow})`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("给阿嬷的第 " + Math.max(1, scene.letterIndex + 1) + " 封风信", box.x + box.w * 0.08, box.y + box.h * 0.14);
       ctx.restore();
     }
 
@@ -811,10 +1133,42 @@
         cordBottom
       );
       ctx.stroke();
-      ctx.fillStyle = "rgba(234,216,163,0.72)";
+
+      const flowerX = cordX + Math.sin(time * 0.024) * 1.8;
+      const flowerY = cordBottom + 13;
+      const flowerR = Math.max(8, fanR * 0.085);
+      ctx.save();
+      ctx.translate(flowerX, flowerY);
+      ctx.rotate(Math.sin(time * 0.022) * 0.09 + scene.cordPull * 0.004);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.shadowColor = scene.lightOn ? "rgba(222,82,48,0.42)" : "rgba(108,44,38,0.35)";
+      ctx.shadowBlur = scene.lightOn ? 9 : 3;
+      for (let i = 0; i < 5; i += 1) {
+        ctx.save();
+        ctx.rotate((i / 5) * Math.PI * 2 + Math.sin(time * 0.018) * 0.03);
+        const petal = ctx.createRadialGradient(0, -flowerR * 0.55, flowerR * 0.08, 0, -flowerR * 0.55, flowerR * 0.82);
+        petal.addColorStop(0, scene.lightOn ? "rgba(255,148,86,0.96)" : "rgba(184,83,62,0.72)");
+        petal.addColorStop(0.58, scene.lightOn ? "rgba(213,57,42,0.9)" : "rgba(126,43,43,0.62)");
+        petal.addColorStop(1, "rgba(90,24,29,0.22)");
+        ctx.fillStyle = petal;
+        ctx.beginPath();
+        ctx.ellipse(0, -flowerR * 0.52, flowerR * 0.34, flowerR * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = scene.lightOn ? "rgba(91,35,29,0.96)" : "rgba(43,24,24,0.9)";
       ctx.beginPath();
-      ctx.ellipse(cordX, cordBottom + 9, 6, 10, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, flowerR * 0.32, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = scene.lightOn ? "rgba(255,196,116,0.85)" : "rgba(177,116,84,0.55)";
+      for (let i = 0; i < 7; i += 1) {
+        const a = (i / 7) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * flowerR * 0.17, Math.sin(a) * flowerR * 0.17, flowerR * 0.035, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
       ctx.restore();
     }
 
@@ -993,23 +1347,93 @@
       ctx.globalAlpha = scene.lightOn ? 1 : 0.82;
       notes.forEach((n) => {
         const age = n.life / n.max;
-        const fallFade = n.falling ? Math.max(0, 1 - Math.max(0, n.y - height * 0.78) / (height * 0.2)) : 1;
-        const alpha = Math.pow(Math.max(0, 1 - age), 1.45) * fallFade;
-        const bob = n.falling ? 0 : Math.sin(n.wave + time * 0.018 + n.life * 0.012) * (8 + n.size * 0.32);
+        const alpha = n.dispersing
+          ? Math.pow(Math.max(0, 1 - age), 1.9) * (n.travelAlpha || 0.7)
+          : (n.target ? n.travelAlpha : Math.pow(Math.max(0, 1 - age), 1.45));
+        const bob = n.locked || n.falling ? 0 : Math.sin(n.wave + time * 0.018 + n.life * 0.012) * (8 + n.size * 0.32);
+        const glyphAlpha = n.dispersing ? 0 : n.target ? Math.max(0, 1 - n.charAlpha) * alpha : alpha * (n.ambient ? 0.72 : 1);
+        const charAlpha = n.target ? n.charAlpha * alpha : n.dispersing ? (n.charAlpha || 0) * alpha : 0;
+        const windTremble = n.locked && n.target && !n.dispersing
+          ? Math.min(1, Math.max(0, n.charAlpha)) *
+            (0.45 + pointer.power * 0.72 + scene.beat * 0.35)
+          : 0;
+        const trembleX = windTremble * Math.sin(time * 0.08 + n.wave) * 0.9;
+        const trembleY = windTremble * Math.cos(time * 0.065 + n.wave * 1.7) * 0.55;
+        const trembleRotate = windTremble * Math.sin(time * 0.045 + n.wave * 0.8) * 0.018;
         ctx.save();
         ctx.translate(n.x, n.y + bob);
-        ctx.rotate(Math.sin(n.wave + n.life * 0.01) * 0.34);
+        ctx.rotate(n.locked ? trembleRotate : Math.sin(n.wave + n.life * 0.01) * 0.34);
         ctx.font = `${n.size}px Georgia, serif`;
-        ctx.fillStyle = `rgba(244,224,190,${0.08 + alpha * 0.7})`;
+        ctx.fillStyle = `rgba(244,224,190,${0.08 + glyphAlpha * 0.7})`;
         ctx.shadowColor = scene.lightOn ? "rgba(232,169,160,0.62)" : "rgba(167,207,218,0.78)";
         ctx.shadowBlur = 8 + n.size * 0.72;
-        ctx.fillText(n.glyph, 0, 0);
-        ctx.shadowColor = "rgba(247,243,238,0.5)";
-        ctx.shadowBlur = 2;
-        ctx.fillStyle = `rgba(247,243,238,${alpha * 0.32})`;
-        ctx.fillText(n.glyph, 0, 0);
+        if (glyphAlpha > 0.02) {
+          ctx.fillText(n.glyph, 0, 0);
+          ctx.shadowColor = "rgba(247,243,238,0.5)";
+          ctx.shadowBlur = 2;
+          ctx.fillStyle = `rgba(247,243,238,${glyphAlpha * 0.32})`;
+          ctx.fillText(n.glyph, 0, 0);
+        }
+        if ((n.target || n.dispersingChar) && charAlpha > 0.02) {
+          const charInfo = n.target || n.dispersingChar;
+          ctx.font = `${charInfo.size}px "Songti SC", "SimSun", "Noto Serif SC", Georgia, serif`;
+          ctx.shadowColor = scene.lightOn ? "rgba(234,216,163,0.52)" : "rgba(167,207,218,0.55)";
+          ctx.shadowBlur = 10 + charInfo.size * 0.25;
+          ctx.fillStyle = `rgba(247,236,207,${charAlpha})`;
+          ctx.fillText(charInfo.char, trembleX, trembleY);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = `rgba(16,17,22,${charAlpha * 0.18})`;
+          ctx.fillText(charInfo.char, trembleX + 0.7, trembleY + 0.7);
+        }
+        if (n.dispersing && alpha > 0.04) {
+          const sparkCount = 2;
+          for (let i = 0; i < sparkCount; i += 1) {
+            const sparkle = Math.sin(n.wave + n.life * 0.11 + i * 2.4);
+            ctx.beginPath();
+            ctx.fillStyle = `rgba(234,216,163,${alpha * 0.22})`;
+            ctx.arc(
+              Math.cos(n.wave + i) * (n.size * 0.38 + sparkle * 3),
+              Math.sin(n.wave * 1.7 + i) * (n.size * 0.22 + sparkle * 2),
+              Math.max(0.55, n.size * 0.035),
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+          }
+        }
         ctx.restore();
       });
+      ctx.restore();
+    }
+
+    function drawCursorParticles() {
+      if (!pointer.visible && cursorParticles.length === 0) return;
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      cursorParticles.forEach((p) => {
+        const alpha = Math.pow(Math.max(0, 1 - p.life / p.max), 1.45);
+        const color = p.hue > 0.45 ? "234,216,163" : "247,236,207";
+        ctx.beginPath();
+        ctx.shadowColor = `rgba(${color},${alpha * 0.42})`;
+        ctx.shadowBlur = 4 + p.size * 1.8;
+        ctx.fillStyle = `rgba(${color},${alpha * 0.32})`;
+        ctx.arc(p.x, p.y, p.size * (0.45 + alpha * 0.55), 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      if (pointer.visible) {
+        const pulse = 0.55 + Math.sin(time * 0.09) * 0.18;
+        const core = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 14);
+        core.addColorStop(0, `rgba(247,236,207,${0.12 + pulse * 0.1})`);
+        core.addColorStop(0.34, `rgba(234,216,163,${0.045 + pulse * 0.045})`);
+        core.addColorStop(1, "rgba(234,216,163,0)");
+        ctx.shadowColor = "rgba(234,216,163,0.2)";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = core;
+        ctx.beginPath();
+        ctx.arc(pointer.x, pointer.y, 14, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -1084,11 +1508,27 @@
       scene.cordPull *= 0.86;
       readBeat();
       if (scene.beatCooldown > 0) scene.beatCooldown -= 1;
+      scene.linePulse *= 0.94;
+
+      if (scene.started && scene.letterIndex < 0) beginNextLetterLine();
+      if (scene.started && scene.letterIndex >= 0) {
+        const elapsed = time - scene.letterStartedAt;
+        if (!scene.letterTransitioning && elapsed > scene.letterHold) {
+          releaseCurrentLetter();
+        }
+        if (scene.letterTransitioning && elapsed > scene.letterHold + 290) {
+          beginNextLetterLine();
+        }
+      }
 
       if (scene.started && Math.random() < 0.018 + pointer.power * 0.035) addWindBurst(1);
-      if (scene.started && scene.beat > 0.24 && scene.beatCooldown <= 0 && notes.length < 16) {
-        addNote();
-        scene.beatCooldown = Math.max(52, 92 - Math.floor(scene.beat * 42));
+      if (scene.started) {
+        scene.ambientNoteTimer -= 1;
+        const ambientCount = notes.filter((n) => n.ambient).length;
+        if (scene.ambientNoteTimer <= 0 && ambientCount < 18) {
+          addAmbientNote();
+          scene.ambientNoteTimer = 18 + Math.floor(Math.random() * 28) - Math.floor(scene.beat * 8);
+        }
       }
 
       particles.forEach((p) => {
@@ -1098,22 +1538,74 @@
         p.life += 1;
       });
 
+      if (pointer.visible) {
+        if (time % 4 === 0 || (pointer.active && time % 2 === 0)) addCursorParticles(1, pointer.active ? 0.92 : 0.42);
+      }
+
+      cursorParticles.forEach((p) => {
+        p.x += p.vx + Math.sin(time * 0.03 + p.wave) * 0.08;
+        p.y += p.vy + Math.cos(time * 0.025 + p.wave) * 0.06;
+        p.vx *= 0.965;
+        p.vy *= 0.965;
+        p.size *= 0.992;
+        p.life += 1;
+      });
+
       notes.forEach((n) => {
-        if (n.falling) {
+        if (n.dispersing) {
+          n.vx += 0.0045 + pointer.power * 0.007 + Math.sin(time * n.drift + n.wave) * 0.011;
+          n.vy += Math.cos(time * n.drift * 1.8 + n.wave) * 0.007 - 0.0008;
+          n.vx *= 0.993;
+          n.vy *= 0.992;
+          n.travelAlpha *= 0.992;
+          if (n.charAlpha > 0) n.charAlpha *= 0.996;
+        } else if (n.falling) {
           n.vy += 0.038;
           n.vx *= 0.992;
+          if (n.charAlpha > 0) n.charAlpha *= 0.985;
+        } else if (n.target) {
+          const activeLife = Math.max(0, n.life - n.delay);
+          if (activeLife <= 0) {
+            n.x += Math.sin(time * 0.02 + n.wave) * 0.08;
+            n.y += Math.cos(time * 0.017 + n.wave) * 0.06;
+          } else if (n.locked) {
+            n.x += (n.target.x - n.x) * 0.075;
+            n.y += (n.target.y - n.y) * 0.075;
+            n.travelAlpha += (1 - n.travelAlpha) * 0.075;
+            n.charAlpha += (1 - n.charAlpha) * 0.035;
+          } else {
+            const dxTarget = n.target.x - n.x;
+            const dyTarget = n.target.y - n.y;
+            const distanceToTarget = Math.hypot(dxTarget, dyTarget);
+            const reveal = Math.max(0, 1 - distanceToTarget / (fanR * 2.25));
+            n.travelAlpha += ((0.08 + reveal * 0.82) - n.travelAlpha) * 0.045;
+            const pull = 0.0012 + Math.min(0.008, activeLife * 0.000052);
+            n.vx += dxTarget * pull + Math.sin(time * n.drift + n.wave) * 0.009;
+            n.vy += dyTarget * pull + Math.cos(time * n.drift * 1.4 + n.wave) * 0.009;
+            if (distanceToTarget < Math.max(5, n.target.size * 0.58) || activeLife > 230) {
+              n.locked = true;
+              n.x = n.target.x + (Math.random() - 0.5) * 2.5;
+              n.y = n.target.y + (Math.random() - 0.5) * 2.5;
+              n.vx = 0;
+              n.vy = 0;
+              scene.linePulse = Math.max(scene.linePulse, 0.45);
+            }
+          }
         } else {
-          n.vx += Math.sin(time * n.drift + n.wave) * 0.0028;
-          n.vy += Math.cos(time * n.drift * 1.4 + n.wave) * 0.0028;
+          const windLift = n.ambient ? 0.0045 : 0.0028;
+          n.vx += Math.sin(time * n.drift + n.wave) * windLift + (n.ambient ? 0.0018 + pointer.power * 0.003 : 0);
+          n.vy += Math.cos(time * n.drift * 1.4 + n.wave) * windLift - (n.ambient ? 0.0012 : 0);
         }
         const speed = Math.hypot(n.vx, n.vy);
-        const maxSpeed = n.falling ? 3.2 : 0.95;
+        const maxSpeed = n.dispersing ? 1.45 : n.falling ? 3.2 : n.target ? 1.08 : n.ambient ? 0.58 : 0.95;
         if (speed > maxSpeed) {
           n.vx = (n.vx / speed) * maxSpeed;
           n.vy = (n.vy / speed) * maxSpeed;
         }
-        n.x += n.vx;
-        n.y += n.vy;
+        if (!n.locked) {
+          n.x += n.vx;
+          n.y += n.vy;
+        }
         const margin = n.size * 0.8;
         if (n.x < margin) {
           n.x = margin;
@@ -1137,11 +1629,20 @@
       for (let i = particles.length - 1; i >= 0; i -= 1) {
         if (particles[i].life > particles[i].max || particles[i].x > width + 180) particles.splice(i, 1);
       }
+      for (let i = cursorParticles.length - 1; i >= 0; i -= 1) {
+        if (cursorParticles[i].life > cursorParticles[i].max) cursorParticles.splice(i, 1);
+      }
       for (let i = notes.length - 1; i >= 0; i -= 1) {
-        if (notes[i].life > notes[i].max || notes[i].y > height + notes[i].size * 2) notes.splice(i, 1);
+        if (
+          notes[i].life > notes[i].max ||
+          notes[i].y > height + notes[i].size * 2 ||
+          notes[i].x > width + notes[i].size * 4 ||
+          (notes[i].dispersing && notes[i].travelAlpha < 0.025)
+        ) notes.splice(i, 1);
       }
       if (particles.length > 90) particles.splice(0, particles.length - 90);
-      if (notes.length > 16) notes.splice(0, notes.length - 16);
+      if (cursorParticles.length > 46) cursorParticles.splice(0, cursorParticles.length - 46);
+      if (notes.length > 120) notes.splice(0, notes.length - 120);
     }
 
     function draw() {
@@ -1180,12 +1681,14 @@
       }
       drawRoom();
       drawCurtain();
+      drawLetterPaper();
       drawWind();
       drawNotes();
       drawFanStand();
       drawVinylFan();
       drawTonearm();
       drawLamp();
+      drawCursorParticles();
     }
 
     function tick() {
@@ -1197,8 +1700,14 @@
 
     function setPointer(event) {
       const touch = event.touches && event.touches[0];
+      pointer.lastX = pointer.x;
+      pointer.lastY = pointer.y;
       pointer.x = touch ? touch.clientX : event.clientX;
       pointer.y = touch ? touch.clientY : event.clientY;
+      pointer.visible = true;
+      pointer.movedAt = time;
+      const speed = Math.hypot(pointer.x - pointer.lastX, pointer.y - pointer.lastY);
+      if (speed > 0.5) addCursorParticles(Math.min(3, 1 + Math.floor(speed / 42)), Math.min(1.25, 0.45 + speed / 220));
     }
 
     function moveNeedleToPointer() {
@@ -1237,7 +1746,7 @@
         scene.lightOn = !scene.lightOn;
         scene.cordPull = 28;
         playPullCordSound(scene.lightOn);
-        hint.textContent = scene.lightOn ? "灯泡轻轻亮起，暖光落在半透明窗帘上" : "拉绳落下，房间暗下来，只剩黑胶的微光";
+        hint.textContent = scene.lightOn ? "拉一下灯绳，让旧屋亮起来" : "灯灭下去，信纸上只剩字的微光";
       } else if (pointerHitsNeedle()) {
         scene.draggingNeedle = true;
         moveNeedleToPointer();
@@ -1245,7 +1754,7 @@
         scene.curtainPush = 1;
         hint.textContent = "指尖拨过窗帘，风的形状被轻轻改写";
       } else {
-        hint.textContent = "把唱针放在黑胶上，感受风如音乐";
+        hint.textContent = "把唱针轻轻放上黑胶，让风开始读信";
       }
     });
     window.addEventListener("pointerup", () => {
